@@ -51,6 +51,25 @@ for (const [jid, reason] of Object.entries(failures)) console.warn(jid, reason);
 - A refused job, such as a duplicate jid or a unique lock, does not stop the other jobs.
 - More than 1,000 jobs reject with a `RangeError`, and the client sends nothing. Send a longer list in parts.
 
+### Async push
+
+`pushAsync` hands the job to a pusher in the client and resolves at once, before the server has it. The pusher sends the jobs with `PUSHB`: 100 jobs, or the jobs it has 5 ms after the first one. Use it in a request handler that pushes a job on each call, so that the answer does not wait for the synced write of the server.
+
+```ts
+const client = new Anway.Client({ async: { onError: (jobs, reason) => console.error(jobs.length, reason) } });
+
+await client.pushAsync(new Anway.Job('call.created', [{ id: 42 }], { queue: 'events' }));
+
+await client.flush(2_000);
+await client.close();
+```
+
+- `async` options: `batch` (100, at most 1,000), `linger` (5 ms), `maxPending` (10,000), `retries` (3), `closeTimeout` (5,000 ms) and `onError`.
+- When `maxPending` jobs wait, `pushAsync` sends the job with `push` and waits for it. Memory does not grow.
+- A failed `PUSHB` is sent again after 100, 200 and 400 ms. A job that the server refuses, and the jobs of a `PUSHB` whose retries end, go to `onError`. Without it, the client logs each job with `console.error`.
+- `close()` now returns a promise: it sends the jobs that wait, then closes the connections.
+- **What you trade:** a process that ends before `flush` or `close` (a crash, `kill -9`) loses the jobs that wait. Use `push` for jobs that must never be lost.
+
 ## Worker
 
 ```ts

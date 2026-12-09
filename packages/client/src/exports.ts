@@ -22,6 +22,8 @@ export type {
 
 export type { Autoscale, WorkerIdentity } from './connection';
 
+export type { AsyncOptions } from './pusher';
+
 export { AnwayError, ClosedError, ConnectionError, NotUniqueError, ServerError, UnknownJobError } from './errors';
 
 export { Job } from './job';

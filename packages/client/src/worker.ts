@@ -264,7 +264,7 @@ class WorkerRun {
       signal?.removeEventListener('abort', stop);
 
       this.fetching.abort();
-      this.client.close();
+      await this.client.close();
     }
   }
 

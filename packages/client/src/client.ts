@@ -3,6 +3,7 @@ import type { ConnectionOptions as TlsOptions } from 'node:tls';
 import { Connection, type Endpoint, type WorkerIdentity } from './connection';
 import { Job, validateJson, type JobPayload, type JsonValue } from './job';
 import { Pool } from './pool';
+import { Pusher, type AsyncOptions } from './pusher';
 
 const DEFAULT_URL = 'tcp://127.0.0.1:7419';
 const DEFAULT_PORT = 7419;
@@ -34,6 +35,8 @@ export interface ClientOptions {
   labels?: string[];
   /** More HELLO fields of a worker. Used only with wid. */
   identity?: WorkerIdentity;
+  /** The options of pushAsync. */
+  async?: AsyncOptions;
 }
 
 /** The reply to a BEAT. A field is null when the reply does not have it. */
@@ -200,12 +203,15 @@ function parseUrl(raw: string): Endpoint {
 export class Client {
   private readonly pool: Pool;
   private readonly wid?: string;
+  private readonly asyncOptions?: AsyncOptions;
+  private pusher?: Pusher;
 
   constructor(options: ClientOptions = {}) {
     const endpoint = parseUrl(options.url || process.env.ANWAY_URL || DEFAULT_URL);
     const timeout = options.timeout ?? 10_000;
 
     this.wid = options.wid;
+    this.asyncOptions = options.async;
 
     this.pool = new Pool(
       options.poolSize ?? 8,
@@ -221,8 +227,30 @@ export class Client {
     );
   }
 
-  close(): void {
+  /** Sends the jobs of pushAsync first, for at most closeTimeout, then closes the connections. */
+  async close(): Promise<void> {
+    const pusher = this.pusher;
+
+    if (pusher) await pusher.close();
+
     this.pool.close();
+  }
+
+  /**
+   * Hands the job to the pusher of the client and resolves with its jid at
+   * once, before the server has it. The pusher sends the jobs with PUSHB in
+   * the background. A process that ends before flush or close loses the jobs
+   * that wait, so use push for jobs that must never be lost.
+   */
+  async pushAsync(job: Job): Promise<string> {
+    this.pusher ??= new Pusher(this, this.asyncOptions);
+
+    return this.pusher.push(job);
+  }
+
+  /** Resolves true when the server has the jobs of pushAsync, or false when the timeout (ms) ends first. */
+  async flush(timeout?: number): Promise<boolean> {
+    return this.pusher ? this.pusher.flush(timeout) : true;
   }
 
   /** Rejects with NotUniqueError when a unique lock blocks the job. */

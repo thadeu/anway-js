@@ -25,7 +25,7 @@ describe('client conformance', () => {
   });
 
   it('C02 connects with a password and rejects a wrong one', async () => {
-    const server = await startServer({ SERVER_PASSWORD: 'secret' });
+    const server = await startServer({ ANWAY_PASSWORD: 'secret' });
 
     expect(await openClient(`tcp://:secret@${server.addr}`).info()).toHaveProperty('server');
     await expect(openClient(`tcp://:wrong@${server.addr}`).info()).rejects.toBeInstanceOf(ServerError);
@@ -58,7 +58,7 @@ describe('client conformance', () => {
       { stdio: 'ignore' }
     );
 
-    const server = await startServer({ TLS_CERT_FILE: cert, TLS_KEY_FILE: key });
+    const server = await startServer({ ANWAY_TLS_CERT_FILE: cert, ANWAY_TLS_KEY_FILE: key });
     const url = `tcp+tls://localhost:${server.port}`;
 
     expect(await openClient(url, { tls: { ca: readFileSync(cert) } }).info()).toHaveProperty('server');

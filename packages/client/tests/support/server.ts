@@ -53,9 +53,9 @@ export class TestServer {
 
     const env = {
       ...process.env,
-      BIND_ADDR: this.addr,
-      DATA_DIR: this.dir,
-      SHUTDOWN_TIMEOUT: '1s',
+      ANWAY_ADDR: this.addr,
+      ANWAY_DATA_DIR: this.dir,
+      ANWAY_SHUTDOWN_TIMEOUT: '1s',
       ...this.env,
     };
 
@@ -283,7 +283,7 @@ export class WebApi {
 /** Starts a server with the HTTP API on, and waits for the API port. */
 export async function startWebServer(): Promise<{ server: TestServer; api: WebApi }> {
   const port = await freePort();
-  const server = await startServer({ WEB_ADDR: `127.0.0.1:${port}`, WEB_TOKEN: 't' });
+  const server = await startServer({ ANWAY_API_ADDR: `127.0.0.1:${port}`, ANWAY_API_TOKEN: 't' });
 
   await waitFor(() => portOpen(port));
 

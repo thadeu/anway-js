@@ -84,7 +84,7 @@ JS
 
 port=17477
 
-BIND_ADDR="127.0.0.1:$port" DATA_DIR="$work/data" "$SERVER_BIN" 2>/dev/null &
+ANWAY_ADDR="127.0.0.1:$port" ANWAY_DATA_DIR="$work/data" "$SERVER_BIN" 2>/dev/null &
 server=$!
 trap 'kill "$server" 2>/dev/null || true; rm -rf "$work"' EXIT
 sleep 1

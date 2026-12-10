@@ -115,6 +115,7 @@ A thrown error or a rejected promise fails the job, and the server retries it. D
 | `concurrency` | `10` | The number of job slots. See [concurrency and autoscale](#concurrency-and-autoscale). |
 | `hostname` | `os.hostname()` | The name of the worker in the web UI, with `tag`. |
 | `tag` | None | A short name for the app or the role of the process, such as `shop`. It is also the tag of the [cron](#cron) entries of the worker. |
+| `name` | `ANWAY_WORKER_NAME`, else none | An optional label that the web UI shows in place of `hostname:pid`, such as `Mailer`. It is only a label: `hostname` and `tag` stay the identity of the worker. |
 | `autoscale` | Off | `{ max }` or `{ min, max }`. Starts the worker with autoscale on. |
 | `maxConcurrency` | None | The most slots that the worker can run, such as the size of its database pool. |
 | `shutdownTimeout` | `25000` | Milliseconds for running jobs to finish at a stop. |

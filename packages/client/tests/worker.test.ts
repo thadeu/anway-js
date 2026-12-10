@@ -413,6 +413,7 @@ describe('worker scaling', () => {
       queues: ['critical', 'default'],
       hostname: 'worker.1',
       tag: 'shop',
+      name: 'Mailer',
       autoscale: { min: 2, max: 6 },
       maxConcurrency: 8,
     });
@@ -428,6 +429,7 @@ describe('worker scaling', () => {
       concurrency: 2,
       queues: ['critical', 'default'],
       tag: 'shop',
+      name: 'Mailer',
       autoscale: { min: 2, max: 6 },
       max_concurrency: 8,
     });

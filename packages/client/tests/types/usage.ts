@@ -13,6 +13,7 @@ const scaled = new Anway.Worker({
   concurrency: 4,
   hostname: 'worker.1',
   tag: 'shop',
+  name: 'Mailer',
   autoscale,
   maxConcurrency: 20,
 });

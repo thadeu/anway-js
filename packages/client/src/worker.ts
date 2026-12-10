@@ -41,6 +41,12 @@ export interface WorkerOptions {
    * entries needs it.
    */
   tag?: string;
+  /**
+   * An optional label that the web UI shows in place of hostname:pid, such as
+   * "Mailer". The default is ANWAY_WORKER_NAME. It is only a label: the server
+   * never uses it as a key.
+   */
+  name?: string;
   /** Starts the worker with autoscale on. The default min is concurrency. */
   autoscale?: Autoscale;
   /** The most slots that the worker can run, such as the size of its database pool. */
@@ -216,6 +222,7 @@ class WorkerRun {
       identity: {
         hostname: options.hostname || hostname(),
         tag: options.tag,
+        name: options.name?.trim() || process.env.ANWAY_WORKER_NAME?.trim() || undefined,
         queues: options.queues,
         concurrency: options.concurrency,
         autoscale: options.autoscale,

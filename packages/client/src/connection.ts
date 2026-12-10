@@ -26,6 +26,8 @@ export interface WorkerIdentity {
   hostname?: string;
   /** A short name for the app or the role of the process, such as "shop". */
   tag?: string;
+  /** A label that the web UI shows in place of hostname:pid. */
+  name?: string;
   /** The queues that the worker fetches, in order. */
   queues?: string[];
   /** The jobs that the worker runs at once. */
@@ -148,6 +150,7 @@ export class Connection {
       hello.concurrency = identity.concurrency;
       hello.queues = identity.queues;
       hello.tag = identity.tag;
+      hello.name = identity.name;
       hello.autoscale = identity.autoscale;
       hello.max_concurrency = identity.maxConcurrency;
     }

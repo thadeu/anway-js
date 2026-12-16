@@ -1,6 +1,7 @@
 import type { ConnectionOptions as TlsOptions } from 'node:tls';
 
 import { Connection, type Endpoint, type WorkerIdentity } from './connection';
+import { ServerError } from './errors';
 import { Job, validateJson, type JobPayload, type JsonValue } from './job';
 import { Pool } from './pool';
 import { Pusher, type AsyncOptions } from './pusher';
@@ -9,6 +10,9 @@ const DEFAULT_URL = 'tcp://127.0.0.1:7419';
 const DEFAULT_PORT = 7419;
 const FETCH_WAIT = 2_000;
 const MAX_BULK = 1_000;
+
+/** The reason of the server for a jid that it already has. */
+const DUPLICATE = 'already exists';
 
 /** The argument of PUBLISH, and of each event of PUBLISHB. */
 function eventBody(topic: string, args: unknown[], options: PublishOptions) {
@@ -37,6 +41,12 @@ export interface ClientOptions {
   identity?: WorkerIdentity;
   /** The options of pushAsync. */
   async?: AsyncOptions;
+  /** Milliseconds. A pooled connection unused for longer is opened again before use. Default 30,000. */
+  idleTimeout?: number;
+  /** Milliseconds that a call opens new connections after a connection loss, before it rejects. Default 30,000. */
+  reconnectTimeout?: number;
+  /** Milliseconds of no data before the first TCP keepalive probe. Default 15,000. */
+  keepAlive?: number;
 }
 
 /** The reply to a BEAT. A field is null when the reply does not have it. */
@@ -218,12 +228,17 @@ export class Client {
       () =>
         Connection.open(endpoint, {
           timeout,
+          keepAlive: options.keepAlive,
           tls: options.tls,
           wid: options.wid,
           labels: options.labels,
           identity: options.identity,
         }),
-      timeout
+      timeout,
+      {
+        idleTimeout: options.idleTimeout ?? 30_000,
+        reconnectTimeout: options.reconnectTimeout ?? 30_000,
+      }
     );
   }
 
@@ -253,9 +268,26 @@ export class Client {
     return this.pusher ? this.pusher.flush(timeout) : true;
   }
 
-  /** Rejects with NotUniqueError when a unique lock blocks the job. */
+  /** The calls that succeeded on a new connection after a connection loss. */
+  get reconnects(): number {
+    return this.pool.reconnects;
+  }
+
+  /**
+   * Rejects with NotUniqueError when a unique lock blocks the job. A push
+   * sent again after a connection loss resolves when the server already has
+   * its jid, because the first send got there.
+   */
   async push(job: Job): Promise<string> {
-    await this.call('PUSH', job);
+    await this.pool.use(async (connection, retried) => {
+      try {
+        return await connection.command('PUSH', job);
+      } catch (error) {
+        if (retried && error instanceof ServerError && error.message.includes(DUPLICATE)) return 'OK';
+
+        throw error;
+      }
+    });
 
     return job.jid;
   }
@@ -273,7 +305,13 @@ export class Client {
 
     if (jobs.length === 0) return {};
 
-    return JSON.parse((await this.call('PUSHB', jobs)) ?? '{}');
+    return this.pool.use(async (connection, retried) => {
+      const failures = JSON.parse((await connection.command('PUSHB', jobs)) ?? '{}') as Record<string, string>;
+
+      if (!retried) return failures;
+
+      return Object.fromEntries(Object.entries(failures).filter(([, reason]) => !reason.includes(DUPLICATE)));
+    });
   }
 
   /** Returns the next job, or null when no job arrives in about 2 seconds. */

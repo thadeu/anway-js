@@ -5,12 +5,13 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 import { Client, type CronEntry, type Heartbeat, type Subscription } from './client';
 import type { Autoscale } from './connection';
-import { UnknownJobError } from './errors';
+import { ConnectionError, UnknownJobError } from './errors';
 import type { Job } from './job';
 import { translateOptions, type Options } from './options';
 
 const EMPTY_FETCH_MINIMUM = 200;
 const ERROR_PAUSE = 1_000;
+const MAX_CONNECT_PAUSE = 30_000;
 const BACKTRACE_LINES = 30;
 
 export interface JobContext {
@@ -62,6 +63,12 @@ export interface WorkerOptions {
   tls?: TlsOptions;
   /** Milliseconds for each server call. */
   timeout?: number;
+  /** Milliseconds. See ClientOptions. */
+  idleTimeout?: number;
+  /** Milliseconds. See ClientOptions. */
+  reconnectTimeout?: number;
+  /** Milliseconds. See ClientOptions. */
+  keepAlive?: number;
 }
 
 export interface RunOptions {
@@ -202,6 +209,8 @@ class WorkerRun {
   private concurrency: number;
   private retiring = 0;
   private state: string | undefined;
+  /** The reconnects of the client when the worker last sent its subscriptions and cron entries. */
+  private declared = 0;
 
   constructor(
     private readonly options: Worker['options'],
@@ -216,6 +225,9 @@ class WorkerRun {
       url: options.url,
       tls: options.tls,
       timeout: options.timeout,
+      idleTimeout: options.idleTimeout,
+      reconnectTimeout: options.reconnectTimeout,
+      keepAlive: options.keepAlive,
       wid: randomBytes(12).toString('hex'),
       labels: ['js', ...(options.labels ?? [])],
       poolSize: options.concurrency + 1,
@@ -240,14 +252,6 @@ class WorkerRun {
     const stop = () => this.stopRequest.resolve();
 
     try {
-      const first = await this.client.heartbeat(undefined, { concurrency: this.concurrency });
-
-      for (const subscription of this.subscriptions) {
-        await this.client.subscribe(subscription);
-      }
-
-      if (this.cron.length > 0) await this.client.schedule(this.options.tag as string, this.cron);
-
       if (handleSignals) {
         process.once('SIGTERM', stop);
         process.once('SIGINT', stop);
@@ -256,6 +260,10 @@ class WorkerRun {
       if (signal?.aborted) stop();
 
       signal?.addEventListener('abort', stop, { once: true });
+
+      const first = await this.connect();
+
+      if (!first) return;
 
       for (let slot = 0; slot < this.concurrency; slot++) this.startSlot();
 
@@ -275,6 +283,49 @@ class WorkerRun {
     }
   }
 
+  /**
+   * Sends the first BEAT, the subscriptions, and the cron entries. A
+   * connection loss never ends the run: the worker tries again with backoff
+   * until it gets through or a stop comes. Returns null after a stop.
+   */
+  private async connect(): Promise<Heartbeat | null> {
+    for (let failures = 0; ; failures++) {
+      try {
+        const first = await this.client.heartbeat(undefined, { concurrency: this.concurrency });
+
+        await this.declare();
+
+        return first;
+      } catch (error) {
+        if (!(error instanceof ConnectionError)) throw error;
+
+        this.options.logger.warn(`connect failed, the worker tries again: ${String(error)}`);
+
+        const pause = Math.min(ERROR_PAUSE * 2 ** failures, MAX_CONNECT_PAUSE);
+        const timer = new AbortController();
+        const waited = sleep(pause, false, { signal: timer.signal }).catch(() => false);
+        const stopped = await Promise.race([waited, this.stopRequest.promise.then(() => true)]);
+
+        timer.abort();
+
+        if (stopped) return null;
+      }
+    }
+  }
+
+  /** Idempotent, so the worker sends it again after a reconnect, in case the server lost it. */
+  private async declare(): Promise<void> {
+    const reconnects = this.client.reconnects;
+
+    for (const subscription of this.subscriptions) {
+      await this.client.subscribe(subscription);
+    }
+
+    if (this.cron.length > 0) await this.client.schedule(this.options.tag as string, this.cron);
+
+    this.declared = reconnects;
+  }
+
   private async beatLoop(): Promise<void> {
     const ended = this.stopRequest.promise;
 
@@ -290,6 +341,8 @@ class WorkerRun {
   private async beat(): Promise<void> {
     try {
       await this.obey(await this.client.heartbeat(this.state, { concurrency: this.concurrency }));
+
+      if (this.client.reconnects !== this.declared) await this.declare();
     } catch (error) {
       this.options.logger.warn(`beat failed: ${String(error)}`);
     }

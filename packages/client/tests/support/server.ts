@@ -134,6 +134,12 @@ export class Recorder {
     this.server.close();
   }
 
+  /** Closes the sockets of now, as a proxy or a NAT that drops idle connections. New ones still work. */
+  drop(): void {
+    this.sockets.forEach(socket => socket.destroy());
+    this.sockets.clear();
+  }
+
   /** The JSON bodies of the commands with this verb, in order. */
   bodies<T = Record<string, unknown>>(verb: string): T[] {
     return this.commands.filter(command => command.verb === verb).map(command => JSON.parse(command.body) as T);

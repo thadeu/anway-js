@@ -329,7 +329,23 @@ worker.on('chat.broadcast', broadcast, realtime, { topics: ['chat.message'] });
 
 `heartbeat(currentState, { concurrency })` sends `BEAT` with the slot count of a worker. It returns `{ state, concurrency }`, and a field is `null` when the reply does not have it. `beat(currentState)` returns only the state. `growPool(size)` lets the client hold `size` connections at once.
 
-The error kinds are `NotUniqueError`, `ClosedError`, `ServerError`, and `ConnectionError`. All extend `AnwayError`. A failed call does not resend.
+The error kinds are `NotUniqueError`, `ClosedError`, `ServerError`, and `ConnectionError`. All extend `AnwayError`.
+
+### Connection loss
+
+A connection never stays broken. When a command fails with a `ConnectionError` (the server or a proxy closed the socket, a reset, a timeout), the client closes that connection, opens a new one, and sends the command again. A command on a reused connection goes again at once, up to 3 times. After that, the client tries again with exponential backoff and jitter, until `reconnectTimeout` ends. A short server restart or a network blip does not fail the call.
+
+A reply of the server, such as `ServerError` or `NotUniqueError`, is never sent again. A certificate that the client does not trust rejects at once.
+
+A job has a jid that the client makes, so a push can go again. When the reply of the first send was lost, the server can already have the job: `push` then resolves, and `pushBulk` leaves out the "already exists" reasons. A `NotUniqueError` after a reconnect stays an error, because the client cannot tell the lock of its own first send from the lock of another job.
+
+| Option | Default | |
+|---|---|---|
+| `idleTimeout` | `30_000` | Milliseconds. A pooled connection unused for longer is opened again before use, so a socket that a proxy or a NAT closed is rare. |
+| `reconnectTimeout` | `30_000` | Milliseconds that a call opens new connections before it rejects with `ConnectionError`. |
+| `keepAlive` | `15_000` | Milliseconds of no data before the first TCP keepalive probe. Keepalive is always on. |
+
+`Anway.Worker` takes the same options. A worker never stops on a connection loss: it starts even when the server is not up yet, its slots and its heartbeat try again forever, each new connection sends `HELLO` with the identity of the worker, and after a reconnect the worker sends its subscriptions and cron entries again. `client.reconnects` counts the calls that succeeded on a new connection after a connection loss.
 
 Named imports also work: `import { Client, Job, Worker } from '@anway/client'`.
 

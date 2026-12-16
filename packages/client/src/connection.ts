@@ -6,6 +6,7 @@ import { connect as connectTls, type ConnectionOptions as TlsOptions } from 'nod
 import { AnwayError, ConnectionError, NotUniqueError, ServerError } from './errors';
 
 const PROTOCOL_VERSION = 2;
+const DEFAULT_KEEPALIVE = 15_000;
 
 export interface Endpoint {
   host: string;
@@ -39,6 +40,8 @@ export interface WorkerIdentity {
 
 export interface ConnectionSettings {
   timeout: number;
+  /** Milliseconds of no data before the first TCP keepalive probe. */
+  keepAlive?: number;
   tls?: TlsOptions;
   wid?: string;
   labels?: string[];
@@ -57,6 +60,13 @@ function passwordHash(password: string, salt: string, iterations: number): strin
   return digest.toString('hex');
 }
 
+/** A TLS certificate that the client does not trust. A new connection gets the same certificate. */
+function certificateError(error: NodeJS.ErrnoException): boolean {
+  const code = error.code ?? '';
+
+  return /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code);
+}
+
 function parseError(body: string): AnwayError {
   const [code = 'ERR', ...rest] = body.split(' ');
 
@@ -72,6 +82,7 @@ export class Connection {
   private failure?: ConnectionError;
   private readonly socket: Socket;
   private readonly timeout: number;
+  private lastUsed = Date.now();
 
   static async open(endpoint: Endpoint, settings: ConnectionSettings): Promise<Connection> {
     const connection = new Connection(endpoint, settings);
@@ -90,18 +101,25 @@ export class Connection {
   private constructor(endpoint: Endpoint, settings: ConnectionSettings) {
     this.timeout = settings.timeout;
     this.socket = this.openSocket(endpoint, settings);
+    this.socket.setKeepAlive(true, settings.keepAlive ?? DEFAULT_KEEPALIVE);
+    this.socket.setNoDelay(true);
 
     this.socket.on('data', (chunk: Buffer) => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
       this.wake();
     });
 
-    this.socket.on('error', (error: Error) => this.fail(error.message));
+    this.socket.on('error', (error: NodeJS.ErrnoException) => this.fail(error.message, !certificateError(error)));
     this.socket.on('close', () => this.fail('server closed the connection'));
   }
 
   get closed(): boolean {
     return this.failure !== undefined;
+  }
+
+  /** Milliseconds since the last command ended. */
+  get idle(): number {
+    return Date.now() - this.lastUsed;
   }
 
   async command(verb: string, argument?: unknown, wait = 0): Promise<string | null> {
@@ -111,7 +129,11 @@ export class Connection {
 
     this.socket.write(`${line}\r\n`);
 
-    return this.readReply(deadline);
+    try {
+      return await this.readReply(deadline);
+    } finally {
+      this.lastUsed = Date.now();
+    }
   }
 
   destroy(): void {
@@ -237,8 +259,8 @@ export class Connection {
     this.notify?.();
   }
 
-  private fail(message: string): void {
-    this.failure ??= new ConnectionError(message);
+  private fail(message: string, retryable = true): void {
+    this.failure ??= new ConnectionError(message, retryable);
 
     this.wake();
   }
